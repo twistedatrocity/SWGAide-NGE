@@ -13,6 +13,7 @@ import swg.crafting.resources.types.SWGRadioactive;
 import swg.crafting.resources.types.SWGSolarEnergy;
 import swg.crafting.resources.types.SWGWater;
 import swg.crafting.resources.types.SWGWindEnergy;
+import swg.model.SWGCGalaxy;
 import swg.tools.ZString;
 
 /**
@@ -640,10 +641,28 @@ public final class SWGHarvester implements Serializable, Comparable<SWGHarvester
      * @return the date the maintenance is drained
      */
     long getMaintEnds() {
-        // compute the number of milliseconds until the maint runs out
-        // maint / (maintRate * mod) >>> hours * ms-per-hour >>>
+        // Compute milliseconds until maintenance runs out using the server's rate.
         return lastUpdated
-            + (long) (3600000 * maint / (maintRate * getMaintModifier()));
+            + (long) (3600000.0 * maint / getMaintRate());
+    }
+
+    /**
+     * Returns the effective maintenance cost in credits per hour. Use the
+     * harvested resource's galaxy, not the currently selected GUI galaxy.
+     * Pre-CU rates do not use NGE maintenance expertise. Types without a
+     * defined Pre-CU rate retain their existing calculation.
+     */
+    private double getMaintRate() {
+        SWGCGalaxy galaxy = resource != null ? resource.galaxy() : null;
+        if (galaxy != null && "precu".equalsIgnoreCase(galaxy.getType())) {
+            if (type.startsWith("Personal ") || type.equals("Wind Energy"))
+                return 30;
+            if (type.startsWith("Medium ") || type.equals("Solar Energy"))
+                return 60;
+            if (type.startsWith("Heavy ") || type.equals("Radioactive Energy"))
+                return 90;
+        }
+        return maintRate * getMaintModifier();
     }
 
     /**
