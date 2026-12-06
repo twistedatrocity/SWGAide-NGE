@@ -29,6 +29,7 @@ import javax.swing.BoxLayout;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JList;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -104,6 +105,9 @@ public final class SWGMailISDroidPanel extends JPanel {
      * completed, which it will be after a completed ISDroid session.
      */
     private JButton completedButton;
+
+    /** Status of the most recent ISDroid mail parsing operation. */
+    private final JLabel parsingStatus = new JLabel(" ");
 
     /**
      * The currently displayed mail.
@@ -280,6 +284,8 @@ public final class SWGMailISDroidPanel extends JPanel {
 
         this.add(makeUpperRow(), BorderLayout.PAGE_START);
         this.add(makeMiddleRow(), BorderLayout.CENTER);
+        parsingStatus.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        this.add(parsingStatus, BorderLayout.PAGE_END);
 
         helpPage = SWGAide.class.getResource("docs/help_isdroid_en.html");
     }
@@ -336,6 +342,7 @@ public final class SWGMailISDroidPanel extends JPanel {
                 toon = null;
                 currentMail = null;
                 isWorking = false;
+                parsingStatus.setText("ISDroid parsing cancelled.");
                 return;
             }
             mailPane.mailList.setEnabled(true);
@@ -346,6 +353,7 @@ public final class SWGMailISDroidPanel extends JPanel {
                 toon = null;
                 currentMail = null;
                 isWorking = false;
+                parsingStatus.setText("ISDroid parsing cancelled.");
                 return;
             }
             mailPane.mailList.selectAll();
@@ -353,14 +361,21 @@ public final class SWGMailISDroidPanel extends JPanel {
 
         frame.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
 
+        parsingStatus.setText("Parsing ISDroid reports...");
+        final List<SWGMailMessage> selectedMails = singleReport
+                ? Collections.singletonList(mail)
+                : new ArrayList<SWGMailMessage>(mailPane.mails());
         final ExecutorService executor = Executors.newSingleThreadExecutor();
         executor.execute(new Runnable() {
 
-            
             public void run() {
-                handleISDroidReport(mail, singleReport);
-                handleISDroidReportDone();
-                executor.shutdown();
+                String status = "ISDroid parsing failed. See the log file.";
+                try {
+                    status = handleISDroidReport(mail, selectedMails);
+                } finally {
+                    handleISDroidReportDone(status);
+                    executor.shutdown();
+                }
             }
         });
 
@@ -663,17 +678,28 @@ public final class SWGMailISDroidPanel extends JPanel {
      * </ol>
      * 
      * @param mail the selected mail to handle, or one of them
-     * @param singleReport {@code true} if the user has opted for single report
+     * @param selectedMails the reports selected for parsing
+     * @return a status message describing the outcome
      */
-    private void handleISDroidReport(SWGMailMessage mail, boolean singleReport) {
+    private String handleISDroidReport(SWGMailMessage mail,
+            List<SWGMailMessage> selectedMails) {
         try {
             final SWGResourceSet known = known(mail);
-            if (known == null) return; // aged download
+            if (known == null)
+                return "ISDroid parsing cancelled: resource data unavailable.";
 
-            reports = handleReportMerging(mail, singleReport, known);
+            reports = handleReportMerging(selectedMails, known);
 
-            if (reports.size() > 0)
-                handleISDroidPopulating(known);
+            if (reports.isEmpty())
+                return selectedMails.isEmpty()
+                        ? "No ISDroid reports selected."
+                        : "No ISDroid reports could be parsed. See the log file.";
+
+            handleISDroidPopulating(known);
+            boolean changes = !depletedResources.isEmpty()
+                    || !unreportedPlanets.isEmpty() || !newResources.isEmpty()
+                    || !statlessResources.isEmpty();
+            return parsingSummary(reports.size(), selectedMails.size(), changes);
 
         } catch (InvalidNameException e) {
             JOptionPane.showMessageDialog(
@@ -690,6 +716,17 @@ public final class SWGMailISDroidPanel extends JPanel {
                     JOptionPane.ERROR_MESSAGE);
             printLog("handleISDroidReport", e);
         }
+        return "ISDroid parsing failed. See the log file.";
+    }
+
+    /** Summarizes the result without treating failed reports as successful. */
+    private static String parsingSummary(int parsed, int total, boolean changes) {
+        if (parsed < total)
+            return "ISDroid: " + parsed + " of " + total + " reports parsed; "
+                    + (changes ? "review results." : "no changes in parsed reports.");
+        return "ISDroid parsing complete: "
+                + (changes ? "review results" : "no resource changes found")
+                + " (" + parsed + (parsed == 1 ? " report)." : " reports).");
     }
 
     /**
@@ -697,7 +734,7 @@ public final class SWGMailISDroidPanel extends JPanel {
      * This is when the GUI is populated and the internal collections of
      * resources for the different GUI elements are updated.
      */
-    private void handleISDroidReportDone() {
+    private void handleISDroidReportDone(final String status) {
         SwingUtilities.invokeLater(new Runnable() {
 
             
@@ -708,6 +745,7 @@ public final class SWGMailISDroidPanel extends JPanel {
                                 "ISDroidSingleSelection", Boolean.FALSE)).booleanValue());
                 frame.setCursor(
                         Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+                parsingStatus.setText(status);
                 isWorking = false;
             }
         });
@@ -797,14 +835,9 @@ public final class SWGMailISDroidPanel extends JPanel {
 
     /**
      * Helper method which returns a list of ISDroid reports for further
-     * processing. If the user has opted for single-report the list contains
-     * only one report. Otherwise this method fetches all mails from the
-     * currently selected ISDroid mail folder which are added to the returned
-     * list.
+     * processing, using the selection captured when parsing began.
      * 
-     * @param mail a mail to parse for a report from, this argument is ignored
-     *        if {@code singleReport} is {@code false}
-     * @param singleReport {@code true} if the user has opted for single report
+     * @param selectedMails the mails selected for parsing
      * @param known a set of known resources for the current galaxy
      * @return a list of ISDroid reports to process
      * @throws IllegalArgumentException if the mail is not an ISDroid report or
@@ -816,17 +849,14 @@ public final class SWGMailISDroidPanel extends JPanel {
      *         other error
      */
     private List<SWGISDroidReport> handleReportMerging(
-            SWGMailMessage mail, boolean singleReport, SWGResourceSet known)
+            List<SWGMailMessage> selectedMails, SWGResourceSet known)
             throws IllegalArgumentException, IllegalStateException,
             InvalidNameException {
 
         List<SWGISDroidReport> rls = new ArrayList<SWGISDroidReport>();
 
-        if (singleReport)
-            handleReportAdding(mail, rls, known);
-        else
-            for (SWGMailMessage m : mailPane.mails())
-                handleReportAdding(m, rls, known);
+        for (SWGMailMessage m : selectedMails)
+            handleReportAdding(m, rls, known);
 
         return rls;
     }
@@ -2266,6 +2296,7 @@ public final class SWGMailISDroidPanel extends JPanel {
      * Helper method which resets the state and GUI to neutral
      */
     private void resetISDroid() {
+        parsingStatus.setText(" ");
         reports = null;
         currentMail = null;
         toon = mailPane.toon;
