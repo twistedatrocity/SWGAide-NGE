@@ -26,7 +26,8 @@ import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JCheckBoxMenuItem;
+import javax.swing.ButtonGroup;
+import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -804,8 +805,7 @@ final class SWGSubmitTab extends JPanel {
         if (nl == null || !loadNotesFileHeader(nl))
             return Collections.emptyList();
 
-        boolean nonHarvested = ((Boolean) SWGFrame.getPrefsKeeper().get(
-                "resourceSubmitNonHarvested", Boolean.FALSE)).booleanValue();
+        HarvestMode harvestMode = getHarvestMode();
 
         /*
          * piggy-back on this load-method also for historical resources, it is
@@ -842,7 +842,7 @@ final class SWGSubmitTab extends JPanel {
             } else if (lc.startsWith("=")) {
                 if ((o = loadNotesFileNameEdit(line, set)) != null)
                     ret.add(o);
-            } else if ((o = loadNotesFileLine(line, nonHarvested, old, set)) != null)
+            } else if ((o = loadNotesFileLine(line, harvestMode, old, set)) != null)
                     ret.add(o);
         }
         return ret;
@@ -914,14 +914,13 @@ final class SWGSubmitTab extends JPanel {
      * it for later submission to swgaide.com.
      * 
      * @param line the string to parse
-     * @param nonHarv {@code true} if resources which are impossible to harvest
-     *        naturally should be included in the result
+     * @param harvestMode the selected natural-harvesting filter
      * @param old {@code true} if we are loading historical resources
      * @param set all locally cached resources known for the current galaxy
      * @return a resource object, the line itself, or {@code null}
      */
     private Object loadNotesFileLine(
-            String line, boolean nonHarv, boolean old, SWGResourceSet set) {
+            String line, HarvestMode harvestMode, boolean old, SWGResourceSet set) {
 
         // input = c,dan,r,, y,alpha,de c,1,500,3,200,500,6,300,300
 
@@ -967,10 +966,8 @@ final class SWGSubmitTab extends JPanel {
         if (!rc.isSpawnable())
             return line;
 
-        if (!nonHarv
-                && rc.isSub(SWGCreatureResources.class)
-                && !rc.isHarvested())
-            return line;
+        if (!harvestMode.accepts(rc))
+            return line; // keep excluded edits visible for correction
 
         boolean amended = false;
         SWGMutableResource mr;
@@ -1548,21 +1545,66 @@ final class SWGSubmitTab extends JPanel {
 
         popup.addSeparator();
 
-        final JCheckBoxMenuItem nh =
-                new JCheckBoxMenuItem("Allow non-harvestable");
-        nh.setToolTipText("Allow resources impossible to harvest naturally");
-        nh.setSelected(((Boolean) SWGFrame.getPrefsKeeper().get(
-                "resourceSubmitNonHarvested", Boolean.FALSE)).booleanValue());
-        nh.addActionListener(new ActionListener() {
-
-            public void actionPerformed(ActionEvent e1) {
-                SWGFrame.getPrefsKeeper().add("resourceSubmitNonHarvested",
-                        Boolean.valueOf(nh.isSelected()));
-            }
-        });
-        popup.add(nh);
+        ButtonGroup modes = new ButtonGroup();
+        HarvestMode current = getHarvestMode();
+        for (final HarvestMode mode : HarvestMode.values()) {
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(mode.label,
+                    mode == current);
+            item.setToolTipText(mode.toolTip);
+            item.addActionListener(new ActionListener() {
+                public void actionPerformed(ActionEvent e1) {
+                    SWGFrame.getPrefsKeeper().add("resourceSubmitHarvestMode",
+                            mode.name());
+                    // Preserve the legacy preference for older versions.
+                    SWGFrame.getPrefsKeeper().add("resourceSubmitNonHarvested",
+                            Boolean.valueOf(mode != HarvestMode.HARVESTABLE_ONLY));
+                }
+            });
+            modes.add(item);
+            popup.add(item);
+        }
 
         popup.show(multipleGUIList, e.getX(), e.getY());
+    }
+
+    /** Resource-reporting modes shared by notes generation and validation. */
+    private enum HarvestMode {
+        HARVESTABLE_ONLY("Harvestable only", "Naturally obtainable resources only"),
+        ALL("All resources", "Include naturally obtainable and crate-only resources"),
+        NON_HARVESTABLE_ONLY("Non-harvestable only", "Only resources obtainable from resource crates");
+
+        final String label;
+        final String toolTip;
+
+        HarvestMode(String label, String toolTip) {
+            this.label = label;
+            this.toolTip = toolTip;
+        }
+
+        boolean accepts(SWGResourceClass rc) {
+            // isHarvested() is meaningful for creature resources only.
+            boolean nonHarvestable = rc.isSub(SWGCreatureResources.class)
+                    && !rc.isHarvested();
+            return rc.isSpawnable() && (this == ALL
+                    || (this == NON_HARVESTABLE_ONLY ? nonHarvestable : !nonHarvestable));
+        }
+
+        static HarvestMode fromPreference(Object mode, Object legacy) {
+            if (mode instanceof String) {
+                try {
+                    return valueOf((String) mode);
+                } catch (IllegalArgumentException e) {
+                    // Fall back to the previous boolean preference.
+                }
+            }
+            return Boolean.TRUE.equals(legacy) ? ALL : HARVESTABLE_ONLY;
+        }
+    }
+
+    private static HarvestMode getHarvestMode() {
+        return HarvestMode.fromPreference(
+                SWGFrame.getPrefsKeeper().get("resourceSubmitHarvestMode"),
+                SWGFrame.getPrefsKeeper().get("resourceSubmitNonHarvested", Boolean.FALSE));
     }
 
     /**
@@ -1740,6 +1782,10 @@ final class SWGSubmitTab extends JPanel {
      * @return a resource, or {@code null}
      */
     private SWGMutableResource singleResourceValidateAndCreate(SWGResourceSet set) {
+        if (resourceClass == null || !getHarvestMode().accepts(resourceClass)) {
+            errorLabel.setText("Select a resource class allowed by the reporting mode");
+            return null;
+        }
         SWGResourceStats st = statsParse();
         if (st == null)
             return null;
@@ -2407,30 +2453,20 @@ final class SWGSubmitTab extends JPanel {
      */
     private SWGResourceSet writeNotesFilter(String text) {
         SWGResourceSet coll = SWGResourceManager.getSpawning(recentGalaxy);
-        if (text.equals("All Resources") || text.equals("Stat-less"))
-            return coll;
-
-        int rci = SWGResourceClass.rcID(text);
-        if (rci >= 0) {
-            SWGResourceClass rc = SWGResourceClass.rc(rci);
-            SWGResourceSet set = coll.subsetBy(rc);
-
-            if (rc.isSub(SWGCreatureResources.class)
-                    && !((Boolean) SWGFrame.getPrefsKeeper().get(
-                            "resourceSubmitNonHarvested", Boolean.FALSE)).
-                            booleanValue()) {
-                // return a set with only harvested resources
-                SWGResourceSet s = new SWGResourceSet(set.size());
-                for (SWGKnownResource kr : set)
-                    if (kr.rc().isHarvested()) s.add(kr);
-
-                return s;
-            }
-            // else
-            return set;
+        SWGResourceSet set;
+        if (text.equals("All Resources") || text.equals("Stat-less")) {
+            set = coll;
+        } else {
+            int rci = SWGResourceClass.rcID(text);
+            set = rci >= 0 ? coll.subsetBy(SWGResourceClass.rc(rci))
+                    : coll.subsetBy(SWGPlanet.fromName(text));
         }
 
-        return coll.subsetBy(SWGPlanet.fromName(text));
+        HarvestMode mode = getHarvestMode();
+        SWGResourceSet filtered = new SWGResourceSet(set.size());
+        for (SWGKnownResource kr : set)
+            if (mode.accepts(kr.rc())) filtered.add(kr);
+        return filtered;
     }
 
     /**
@@ -2530,8 +2566,7 @@ final class SWGSubmitTab extends JPanel {
             final String text) {
 
         List<SWGResourceClass> crl;
-        final boolean nonHarv = ((Boolean) SWGFrame.getPrefsKeeper().get(
-                "resourceSubmitNonHarvested", Boolean.FALSE)).booleanValue();
+        final HarvestMode harvestMode = getHarvestMode();
 
         if (SWGResourceClass.rcID(text) >= 0) {
             crl = SWGResourceClass.rcsFor(
@@ -2540,8 +2575,7 @@ final class SWGSubmitTab extends JPanel {
                         SWGResourceClass c = SWGResourceClass.rc(text);
 
                         public int compareTo(SWGResourceClass o) {
-                            return o.isSpawnable() && o.isSub(c)
-                                    && (nonHarv || o.isHarvested())
+                            return o.isSub(c) && harvestMode.accepts(o)
                                     ? 0
                                     : -1;
                         }
@@ -2552,9 +2586,8 @@ final class SWGSubmitTab extends JPanel {
                     new Comparable<SWGResourceClass>() {
                         SWGPlanet p = SWGPlanet.fromName(text);
                         public int compareTo(SWGResourceClass o) {
-                            return (o.isSpawnable()
-                                    && SWGResourceClass.canSpawnAt(o, p)
-                                    && (nonHarv || o.isHarvested()))
+                            return (harvestMode.accepts(o)
+                                    && SWGResourceClass.canSpawnAt(o, p))
                                             ? 0
                                             : -1;
                                 }
@@ -2894,23 +2927,15 @@ final class SWGSubmitTab extends JPanel {
                 String cln = cls.get(0);
                 resourceClass = SWGResourceClass.rc(cln);
 
-                boolean nonHarv =
-                        ((Boolean) SWGFrame.getPrefsKeeper().get(
-                                "resourceSubmitNonHarvested", Boolean.FALSE))
-                                .booleanValue();
-
-                if (!nonHarv
-                        && resourceClass.isSub(SWGCreatureResources.class)
-                        && !resourceClass.isHarvested()) {
-
-                    errorLabel.setText(String.format(
-                            "\"%s\" is impossible to harvest naturally", cln));
-                    resourceClass = null;
-
-                } else if (!resourceClass.isSpawnable()) {
+                if (!resourceClass.isSpawnable()) {
                     errorLabel.setText(String.format(
                             "\"%s\" does not spawn in the worlds or is "
                                     + "space or recycled", cln));
+                    resourceClass = null;
+
+                } else if (!getHarvestMode().accepts(resourceClass)) {
+                    errorLabel.setText(String.format(
+                            "\"%s\" is excluded by the reporting mode", cln));
                     resourceClass = null;
 
                 } else { // OK :)
