@@ -36,3 +36,7 @@ SWGAide-Unity.jar
 SWGAide-Unity.exe
 *.class
 
+/target/
+SWGAide-history.txt
+SWGAide.TXT
+mail-TEMPLATE.txt

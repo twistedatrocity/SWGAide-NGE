@@ -1,0 +1,1 @@
+javaw -XX:MaxHeapFreeRatio=60 -XX:MinHeapFreeRatio=40 -XX:+UseG1GC -jar SWGAide-Unity.jar %
