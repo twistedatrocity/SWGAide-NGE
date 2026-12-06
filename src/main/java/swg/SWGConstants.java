@@ -74,7 +74,7 @@ public class SWGConstants {
     /**
      * The version number of the SWGAide that is available for download.
      */
-    public static final String version = "Unity-1.1.11";
+    public static final String version = "Unity-1.1.12";
 
     /**
      * Returns the cache directory.
