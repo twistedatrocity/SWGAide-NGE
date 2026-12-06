@@ -259,19 +259,19 @@ public final class SWGAuctionerData implements Serializable {
                 Matcher m = Type.VENDOR_SALE.re.matcher(body);
                 if (m.find()) return new SWGAuctionerData(mail,
                         Type.VENDOR_SALE, m.group(2), m.group(5), m.group(3),
-                        Integer.parseInt(m.group(4)), m.group(1));
+                        Integer.parseInt(m.group(4).replace(",", "")), m.group(1));
 
             } else if (mail.subject().equals("Vendor Item Purchased")) {
                 Matcher m = Type.VENDOR_PURCHASE.re.matcher(body);
                 if (m.find()) return new SWGAuctionerData(mail,
                         Type.VENDOR_PURCHASE, m.group(1), m.group(4),
-                        m.group(2), Integer.parseInt(m.group(3)), null);
+                        m.group(2), Integer.parseInt(m.group(3).replace(",", "")), null);
 
             } else if (mail.subject().equals("Instant Sale Complete")) {
                 Matcher m = Type.INSTANT_SALE.re.matcher(body);
                 if (m.find()) return new SWGAuctionerData(mail,
                         Type.INSTANT_SALE, m.group(1), m.group(4), m.group(2),
-                        Integer.parseInt(m.group(3)), null);
+                        Integer.parseInt(m.group(3).replace(",", "")), null);
 
             } else if (mail.subject().equals("Auction Unsuccessful")) {
                 Matcher m = Type.SALE_UNSUCCESSFUL.re.matcher(body);
@@ -283,13 +283,13 @@ public final class SWGAuctionerData implements Serializable {
                 Matcher m = Type.INSTANT_PURCHASE.re.matcher(body);
                 if (m.find()) return new SWGAuctionerData(mail,
                         Type.INSTANT_PURCHASE, m.group(1), m.group(4),
-                        m.group(2), Integer.parseInt(m.group(3)), null);
+                        m.group(2), Integer.parseInt(m.group(3).replace(",", "")), null);
 
             } else if (mail.subject().equals("Auction Won")) {
                 Matcher m = Type.AUCTION_WON.re.matcher(body);
                 if (m.find()) return new SWGAuctionerData(mail,
                         Type.AUCTION_WON, m.group(1), m.group(4), m.group(2),
-                        Integer.parseInt(m.group(3)), null);
+                        Integer.parseInt(m.group(3).replace(",", "")), null);
 
             } else if (mail.subject().equals("Auction Item Expired")) {
                 Matcher m = Type.ITEM_EXPIRED.re.matcher(body);
@@ -346,7 +346,7 @@ public final class SWGAuctionerData implements Serializable {
          * line: "Auction Won".
          */
         AUCTION_WON("Auction Won", "Bazaar", Pattern.compile(
-                ".+ auction of \"(.+)\" from \"(.+)\" for (\\d+) .+\\s+.+ " +
+                ".+ auction of \"(.+)\" from \"(.+)\" for ([\\d,]+) .+\\s+.+ " +
                         "at (.+)\\.", Pattern.DOTALL)),
 
         /**
@@ -355,14 +355,14 @@ public final class SWGAuctionerData implements Serializable {
          */
         INSTANT_PURCHASE("Instant Sale Item Purchased", "Bazaar",
                 Pattern.compile(".+ of \"(.+)\" from \"(.+)\" for " +
-                        "(\\d+) .+\\s+.+ at (.+)\\.", Pattern.DOTALL)),
+                        "([\\d,]+) .+\\s+.+ at (.+)\\.", Pattern.DOTALL)),
 
         /**
          * Type of message. Mail owner sold an item at the bazaar. Subject line:
          * "Instant Sale Complete".
          */
         INSTANT_SALE("Instant Sale Complete", "Bazaar", Pattern.compile(
-                ".+of (.+) has been sold to (.+) for (\\d+) " +
+                ".+of (.+) has been sold to (.+) for ([\\d,]+) " +
                         "credits\\s+.+at (.+)\\.", Pattern.DOTALL)),
 
         /**
@@ -387,7 +387,7 @@ public final class SWGAuctionerData implements Serializable {
          * line: "Vendor Item Purchased".
          */
         VENDOR_PURCHASE("Vendor Item Purchased", "Vendor", Pattern.compile(
-                ".+ auction of \"(.+)\" from \"(.+)\" for (\\d+) .+\\s+.+ " +
+                ".+ auction of \"(.+)\" from \"(.+)\" for ([\\d,]+) .+\\s+.+ " +
                         "at (.+)\\.", Pattern.DOTALL)),
 
         /**
@@ -395,7 +395,7 @@ public final class SWGAuctionerData implements Serializable {
          * Subject line: "Vendor Sale Complete".
          */
         VENDOR_SALE("Vendor Sale Complete", "Vendor", Pattern.compile(
-                "Vendor: (.+) has sold (.+) to (.+) for (\\d+) " +
+                "Vendor: (.+) has sold (.+) to (.+) for ([\\d,]+) " +
                         "credits\\.\\s+.+at (.+)\\.", Pattern.DOTALL));
 
         /**
