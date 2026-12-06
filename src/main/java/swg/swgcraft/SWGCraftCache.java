@@ -4,6 +4,11 @@ import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -550,26 +555,59 @@ public final class SWGCraftCache {
      */
     private static boolean updateLocally(File local, File tmp) {
         synchronized (local) {
-            if (local.exists()) {
-                if (ZWriter.backup(local, "", 3) < 0)
+            Path source = tmp.toPath().toAbsolutePath().normalize();
+            Path target = local.toPath().toAbsolutePath().normalize();
+            Path staged = null;
+            try {
+                if (source.equals(target) ||
+                        (Files.exists(target) && Files.isSameFile(source, target)))
+                    return Files.isRegularFile(source);
+
+                // Stage the download on the destination filesystem. The cache
+                // directory and SWGAide installation may be on different drives.
+                staged = Files.createTempFile(target.getParent(), local.getName() + ".", ".tmp");
+                Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
+
+                if (local.exists() && ZWriter.backup(local, "", 3) < 0) {
                     SWGAide.printError(
                         "SWGCraftCache:updateLocally: backup failed: "
                         + local.getName(), null);
+                    return false;
+                }
 
-                if (!local.delete())
-                    SWGAide.printError(
-                        "SWGCraftCache:updateLocally: delete failed: "
-                        + local.getName(), null);
-            }
+                // Replace the cache without deleting the existing file first.
+                try {
+                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException | FileAlreadyExistsException e) {
+                    Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING);
+                }
 
-            if (tmp.renameTo(local))
+                // The replacement succeeded; failure to remove the downloaded
+                // temporary file must not prevent the update notification.
+                try {
+                    Files.deleteIfExists(source);
+                } catch (IOException | SecurityException e) {
+                    SWGAide.printDebug("cc", 1,
+                        "SWGCraftCache:updateLocally: temporary file cleanup failed: "
+                        + source + ": " + e.getMessage());
+                }
                 return true;
-
-            // else
-            /*SWGAide.printError("SWGCraftCache:updateLocally: replace failed: "
-                + local.getName(), null); */
-            SWGAide.printDebug("cc", 1, "SWGCraftCache:updateLocally: replace failed: " + local.getName());
-            return false;
+            } catch (IOException | SecurityException e) {
+                SWGAide.printError("SWGCraftCache:updateLocally: replace failed: "
+                    + source + " -> " + target, e);
+                return false;
+            } finally {
+                if (staged != null) {
+                    try {
+                        Files.deleteIfExists(staged);
+                    } catch (IOException | SecurityException e) {
+                        SWGAide.printDebug("cc", 1,
+                            "SWGCraftCache:updateLocally: staging file cleanup failed: "
+                            + staged + ": " + e.getMessage());
+                    }
+                }
+            }
         }
     }
 
