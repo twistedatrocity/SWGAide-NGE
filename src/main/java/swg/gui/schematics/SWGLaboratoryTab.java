@@ -85,7 +85,6 @@ import swg.gui.common.SWGDecoratedTableCellRenderer.TableCellDecorations;
 import swg.gui.common.SWGGui;
 import swg.gui.common.SWGGuiUtils;
 import swg.gui.common.SWGHelp;
-import swg.gui.common.SWGJDialog;
 import swg.gui.common.SWGJTable;
 import swg.gui.common.SWGListCellRenderer;
 import swg.gui.common.SWGListModel;
@@ -302,19 +301,6 @@ final class SWGLaboratoryTab extends JPanel implements UpdateSubscriber {
         }
     }
     
-    /**
-     * Called when the user mouse clicks the manage assignee button. This method,
-     * if it is a left-click it displays a popup menu.
-     * 
-     * @param e the action that triggers the call
-     */
-    private void actionAssigneeButton(MouseEvent e) {
-        if (e.getButton() == MouseEvent.BUTTON1) {
-        	SWGJDialog ad = schemTab.assigneeDialog();
-            ad.setVisible(true);
-        }
-    }
-
     /**
      * Called when the user selects an assignee at the combo box. This method
      * invokes {@link #actionPopulateSchematics(List)}. If the argument is
@@ -1342,14 +1328,12 @@ final class SWGLaboratoryTab extends JPanel implements UpdateSubscriber {
 
         JButton mb = new JButton("Manage");
         mb.setToolTipText("Manage Assignees");
-        mb.addMouseListener(new MouseAdapter() {
-            
+        mb.addActionListener(new ActionListener() {
             @Override
-            public void mouseClicked(MouseEvent e) {
-                actionAssigneeButton(e);
+            public void actionPerformed(ActionEvent e) {
+                schemTab.actionAssigneeDialog();
             }
         });
-        vb.add(mb);
         Box hb = Box.createHorizontalBox();
         hb.setBorder(BorderFactory.createTitledBorder(
                 BorderFactory.createEtchedBorder(EtchedBorder.LOWERED),

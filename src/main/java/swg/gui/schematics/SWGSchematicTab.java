@@ -1,6 +1,9 @@
 package swg.gui.schematics;
 
 import java.awt.Color;
+import java.awt.Component;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.KeyEvent;
@@ -9,7 +12,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 
 import javax.swing.ButtonGroup;
@@ -21,6 +23,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
@@ -170,11 +173,35 @@ public final class SWGSchematicTab extends JTabbedPane {
 
     /**
      * Called when the user selects to manage schematics assignees. This method
-     * just displays the instance of {@link SWGAssigneeDialog}.
+     * displays the instance of {@link SWGAssigneeDialog} on the event thread.
      */
-    private void actionAssigneeDialog() {
-        SWGJDialog ad = assigneeDialog();
-        ad.setVisible(true);
+    void actionAssigneeDialog() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> actionAssigneeDialog());
+            return;
+        }
+
+        if (assigneeDialog != null && assigneeDialog.isShowing()) {
+            assigneeDialog.toFront();
+            return;
+        }
+
+        try {
+            SWGAide.printDebug("schem", 1, "Manage assignees: opening dialog");
+            SWGJDialog ad = assigneeDialog();
+            SWGAide.printDebug("schem", 1, "Manage assignees: displaying dialog");
+            ad.setVisible(true);
+            SWGAide.printDebug("schem", 1, "Manage assignees: dialog closed");
+        } catch (RuntimeException e) {
+            SWGAide.printError("SWGSchematicTab:actionAssigneeDialog", e);
+            if (assigneeDialog != null) {
+                assigneeDialog.dispose();
+                assigneeDialog = null;
+            }
+            JOptionPane.showMessageDialog(this,
+                    "Unable to open Manage Assignees. See the log file.",
+                    "Manage Assignees", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     /**
@@ -192,8 +219,8 @@ public final class SWGSchematicTab extends JTabbedPane {
 
             assignees.add(assignee);
             Collections.sort(assignees);
-            notifyAssigneeUsers();
         }
+        notifyAssigneeUsers();
     }
 
     /**
@@ -203,8 +230,23 @@ public final class SWGSchematicTab extends JTabbedPane {
      * @return a dialog for managing schematics assignees
      */
     SWGJDialog assigneeDialog() {
-        if (assigneeDialog == null)
+        if (assigneeDialog == null) {
             assigneeDialog = new SWGAssigneeDialog(this);
+            // The dialog packs itself and restores its legacy saved location
+            // in setVisible(true). Recenter after that, on every opening.
+            assigneeDialog.addComponentListener(new ComponentAdapter() {
+                @Override
+                public void componentShown(ComponentEvent e) {
+                    SWGJDialog dialog = (SWGJDialog) e.getComponent();
+                    if (dialog.isShowing()) {
+                        dialog.setLocationRelativeTo(frame);
+                        dialog.toFront();
+                        SWGAide.printDebug("schem", 1,
+                                "Manage assignees: dialog visible");
+                    }
+                }
+            });
+        }
         return assigneeDialog;
     }
 
@@ -255,31 +297,37 @@ public final class SWGSchematicTab extends JTabbedPane {
      * @throws NullPointerException if the argument is {@code null}
      */
     void assigneeRemove(SWGSchematicAssignee remove) {
-        synchronized (assignees) {
-            String msg = null;
-            int size = remove.getFavorites().size();
-            if (size > 0)
-                msg = "Assignee \"" + remove.getName() + "\" has " + size
-                                + " favorite schematics\nDelete anyway?";
-            else
-                msg = "Delete assignee \"" + remove.getName() + "\" ?";
-
-            if (JOptionPane.OK_OPTION != JOptionPane.showConfirmDialog(
-                    this, msg, "Confirm", JOptionPane.OK_CANCEL_OPTION,
-                    JOptionPane.QUESTION_MESSAGE))
-                return;
-
-            boolean changed = false;
-            Iterator<SWGSchematicAssignee> iter;
-            for (iter = assignees.iterator(); iter.hasNext();) {
-                if (iter.next().getName().equals(remove.getName())) {
-                    iter.remove();
-                    changed = true;
-                    break;
-                }
-            }
-            if (changed) notifyAssigneeUsers();
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> assigneeRemove(remove));
+            return;
         }
+
+        synchronized (assignees) {
+            if (!assignees.contains(remove)) return;
+        }
+
+        // Do not hold the assignees lock while resolving favorites or
+        // waiting for a modal confirmation dialog.
+        int size = remove.getFavorites().size();
+        String msg;
+        if (size > 0)
+            msg = "Assignee \"" + remove.getName() + "\" has " + size
+                    + " favorite schematics\nDelete anyway?";
+        else
+            msg = "Delete assignee \"" + remove.getName() + "\" ?";
+
+        Component owner = assigneeDialog != null && assigneeDialog.isShowing()
+                ? assigneeDialog : this;
+        if (JOptionPane.OK_OPTION != JOptionPane.showConfirmDialog(
+                owner, msg, "Confirm", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.QUESTION_MESSAGE))
+            return;
+
+        boolean changed;
+        synchronized (assignees) {
+            changed = assignees.remove(remove);
+        }
+        if (changed) notifyAssigneeUsers();
     }
 
     /**
@@ -383,6 +431,10 @@ public final class SWGSchematicTab extends JTabbedPane {
      * the collection of assignees or one of its elements.
      */
     void notifyAssigneeUsers() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> notifyAssigneeUsers());
+            return;
+        }
         laboratory.focusGained();
         todaysAlert.focusGained();
     }
@@ -459,9 +511,12 @@ public final class SWGSchematicTab extends JTabbedPane {
         if (!isSelectingSchem && isGuiFinished && go && s != null) {
             isSelectingSchem = true;
 
-            if (src != draftSchems) draftSchems.schemSelect(s);
-            if (src != laboratory) laboratory.schemSelect(s);
-            isSelectingSchem = false;
+            try {
+                if (src != draftSchems) draftSchems.schemSelect(s);
+                if (src != laboratory) laboratory.schemSelect(s);
+            } finally {
+                isSelectingSchem = false;
+            }
         }
     }
 
